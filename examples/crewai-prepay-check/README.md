@@ -65,6 +65,27 @@ python main.py http://127.0.0.1:8402/paid
 The check reports `fixes: 1` (the `PAYMENT-REQUIRED` header cannot be
 decoded) and the agent says it will not pay.
 
+## Verify it behaves as documented
+
+`verify.sh` starts the local broken-402 server, runs the same
+`npx -y @agent402-dev/pay-server check <url> --json` the tool runs (from a
+neutral directory, so a workspaces checkout cannot shadow the published
+package), and asserts the documented behaviour:
+
+- the broken endpoint reports `fixes: 1` with a `header_undecodable`
+  finding and `signedOrPaid: false`;
+- the tool's URL gate accepts `https` and loopback `http`, and refuses any
+  other `http` URL before the check is started;
+- a check of a different origin returns `verdict: refused` with
+  `exitHint: 2` without launching the CLI.
+
+```sh
+bash verify.sh
+```
+
+Exit code 0 means the example matches its description. Needs Python 3.10+
+and Node 18+ (the same requirements as the example).
+
 ## Files
 
 - `tool.py` — the CrewAI custom tool (the check itself).
