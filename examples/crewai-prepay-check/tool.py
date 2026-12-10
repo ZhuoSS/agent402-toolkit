@@ -8,7 +8,7 @@ without a payment header; nothing is signed or paid, and no key is read).
 
 Hardening (issue #25):
   * strict https validation before the CLI is launched (http only on loopback)
-  * read-only result cache at ~/.agent402/prepay-cache.json (5 minute TTL)
+  * in-process cache (5 minute TTL, never shared between processes)
   * fail closed: malformed or incomplete CLI output -> verdict "refused"
   * deterministic verdict (`payable` / `will-not-pay` / `refused`) plus an
     `exitHint` (0/1/2) that maps directly to a process exit code
@@ -45,8 +45,10 @@ CHECK_TIMEOUT_SECONDS = 120
 
 # Verdict -> process exit code. 0 only when the endpoint is safe to pay.
 EXIT_HINTS = {"payable": 0, "will-not-pay": 1, "refused": 2}
+# In-process cache only: a file under the home directory could be written by
+# any local process and would make an endpoint look payable without a new check.
 CACHE_TTL_SECONDS = 300
-CACHE_PATH = Path(os.environ.get("AGENT402_CACHE", str(Path.home() / ".agent402" / "prepay-cache.json")))
+_CACHE: dict[str, tuple[float, dict]] = {}
 
 
 class PrepayCheckInput(BaseModel):
@@ -70,33 +72,19 @@ def _checkable(url: str) -> bool:
 
 
 def _cache_get(url: str):
-    """Return the cached report for url when it is younger than the TTL."""
-    try:
-        raw = json.loads(CACHE_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    """Return a cached report for url while it is younger than the TTL."""
+    entry = _CACHE.get(url)
+    if not entry:
         return None
-    entry = raw.get(url)
-    if not isinstance(entry, dict):
+    at, report = entry
+    if time.time() - at > CACHE_TTL_SECONDS:
+        _CACHE.pop(url, None)
         return None
-    if time.time() - float(entry.get("at", 0)) > CACHE_TTL_SECONDS:
-        return None
-    report = entry.get("report")
-    return report if isinstance(report, dict) else None
+    return dict(report)
 
 
 def _cache_put(url: str, report: dict) -> None:
-    try:
-        raw = json.loads(CACHE_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        raw = {}
-    if not isinstance(raw, dict):
-        raw = {}
-    raw[url] = {"at": time.time(), "report": report}
-    try:
-        CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        CACHE_PATH.write_text(json.dumps(raw), encoding="utf-8")
-    except OSError:
-        pass  # caching is best effort, never a reason to fail a check
+    _CACHE[url] = (time.time(), dict(report))
 
 
 def _refused(url: str, reason: str) -> dict:
@@ -181,3 +169,4 @@ class PrepayCheckTool(BaseTool):
 
     def _run(self, url: str) -> str:
         return json.dumps(run_check(url, allowed_url=self.allowed_url))
+
