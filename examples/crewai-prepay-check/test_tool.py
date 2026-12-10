@@ -42,9 +42,7 @@ except ImportError:  # pragma: no cover
     pd.Field = _Field
     sys.modules["pydantic"] = pd
 
-# isolated cache file
-_CACHE_DIR = tempfile.mkdtemp(prefix="agent402-test-")
-os.environ["AGENT402_CACHE"] = os.path.join(_CACHE_DIR, "cache.json")
+# cache is in-process only; nothing to isolate on disk
 
 import tool  # noqa: E402
 
@@ -113,8 +111,7 @@ class TestVerdicts(unittest.TestCase):
 
 class TestCache(unittest.TestCase):
     def setUp(self):
-        if os.path.exists(os.environ["AGENT402_CACHE"]):
-            os.remove(os.environ["AGENT402_CACHE"])
+        tool._CACHE.clear()
 
     def test_second_check_uses_cache(self):
         with mock.patch("tool.subprocess.run", return_value=report()) as run:
@@ -127,9 +124,8 @@ class TestCache(unittest.TestCase):
     def test_expired_cache_is_ignored(self):
         with mock.patch("tool.subprocess.run", return_value=report()) as run:
             tool.run_check("https://g.example/pay", allowed_url="https://g.example/pay")
-            data = json.loads(open(os.environ["AGENT402_CACHE"], encoding="utf-8").read())
-            data["https://g.example/pay"]["at"] -= tool.CACHE_TTL_SECONDS + 5
-            open(os.environ["AGENT402_CACHE"], "w", encoding="utf-8").write(json.dumps(data))
+            at, rep = tool._CACHE["https://g.example/pay"]
+            tool._CACHE["https://g.example/pay"] = (at - tool.CACHE_TTL_SECONDS - 5, rep)
             tool.run_check("https://g.example/pay", allowed_url="https://g.example/pay")
         self.assertEqual(run.call_count, 2)
 
