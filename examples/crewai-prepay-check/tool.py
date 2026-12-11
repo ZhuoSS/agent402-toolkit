@@ -3,7 +3,7 @@
 The tool runs `npx -y @agent402-dev/pay-server check <url> --json` and
 returns the CLI's JSON report to the agent: how many things need fixing
 (`fixes`), the per-item `findings` (including the price of each payment
-option) and `signedOrPaid` (always false - the check sends one request
+option) and `signedOrPaid` (always false — the check sends one request
 without a payment header; nothing is signed or paid, and no key is read).
 
 Hardening (issue #25):
@@ -55,7 +55,7 @@ class PrepayCheckInput(BaseModel):
     url: str = Field(..., description="The full URL of the x402 paid endpoint to check.")
 
 
-def _origin(url: str):
+def _origin(url: str) -> tuple[str, str, int | None] | None:
     try:
         parsed = urlparse(url)
         port = parsed.port or {"https": 443, "http": 80}.get(parsed.scheme)
@@ -140,7 +140,11 @@ def run_check(url: str, allowed_url: str = "", use_cache: bool = True) -> dict:
     try:
         report = json.loads(proc.stdout)
     except (json.JSONDecodeError, TypeError):
-        return _refused(url, "The check produced no JSON report; refusing to pay.")
+        tail = (proc.stderr or "")[-500:]
+        reason = "The check produced no JSON report; refusing to pay."
+        if tail:
+            reason = f"{reason} Last stderr output: {tail!r}"
+        return _refused(url, reason)
 
     out = _finalize(url, report)
     if out.get("verdict") == "payable" or out.get("verdict") == "will-not-pay":
