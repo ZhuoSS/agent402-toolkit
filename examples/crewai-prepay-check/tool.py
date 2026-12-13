@@ -91,7 +91,7 @@ def _refused(url: str, reason: str) -> dict:
     return {"url": url, "refused": True, "verdict": "refused", "exitHint": EXIT_HINTS["refused"], "reason": reason}
 
 
-def _finalize(url: str, report) -> dict:
+def _finalize(url: str, report, returncode: int | None = None) -> dict:
     """Map a CLI report to a deterministic verdict; anything odd fails closed."""
     if not isinstance(report, dict):
         return _refused(url, "The check produced no JSON object; refusing to pay.")
@@ -99,6 +99,16 @@ def _finalize(url: str, report) -> dict:
     if not isinstance(fixes, int) or isinstance(fixes, bool) or fixes < 0:
         return _refused(url, "The check report has no usable `fixes` count; refusing to pay.")
     verdict = "payable" if fixes == 0 else "will-not-pay"
+    # The CLI exits 0 when nothing needs fixing and 1 when findings need fixing.
+    # A mismatch means we cannot trust either signal, so fail closed.
+    if returncode is not None:
+        expected = 0 if fixes == 0 else 1
+        if returncode != expected:
+            return _refused(
+                url,
+                f"The check exited with code {returncode}, which does not match the "
+                f"reported `fixes` count ({fixes}); refusing to pay.",
+            )
     out = dict(report)
     out["url"] = url
     out["verdict"] = verdict
@@ -146,7 +156,7 @@ def run_check(url: str, allowed_url: str = "", use_cache: bool = True) -> dict:
             reason = f"{reason} Last stderr output: {tail!r}"
         return _refused(url, reason)
 
-    out = _finalize(url, report)
+    out = _finalize(url, report, proc.returncode)
     if out.get("verdict") == "payable" or out.get("verdict") == "will-not-pay":
         _cache_put(url, out)
     return out
