@@ -132,6 +132,11 @@ def run_check(url: str, allowed_url: str = "", use_cache: bool = True) -> dict:
             out = dict(cached)
             out["cached"] = True
             return out
+    else:
+        # A forced fresh check invalidates any previous verdict up front: the
+        # check may return early (timeout, missing npx, unreadable JSON) and an
+        # old "payable" entry must not survive that.
+        _CACHE.pop(url, None)
 
     try:
         proc = subprocess.run(
