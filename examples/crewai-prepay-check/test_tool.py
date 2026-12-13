@@ -145,6 +145,23 @@ class TestCache(unittest.TestCase):
             tool.run_check("https://g.example/pay", allowed_url="https://g.example/pay")
         self.assertEqual(run.call_count, 2)
 
+    def test_fresh_refused_invalidates_cached_verdict(self):
+        payable = report()  # exit 0, fixes 0 -> payable, gets cached
+        mismatched = FakeProc(
+            stdout=json.dumps({"fixes": 0, "findings": [], "signedOrPaid": False}),
+            returncode=1,  # inconsistent -> refused
+        )
+        with mock.patch("tool.subprocess.run", side_effect=[payable, mismatched, mismatched]) as run:
+            first = tool.run_check("https://l.example/pay", allowed_url="https://l.example/pay")
+            fresh = tool.run_check("https://l.example/pay", allowed_url="https://l.example/pay", use_cache=False)
+            again = tool.run_check("https://l.example/pay", allowed_url="https://l.example/pay")
+        self.assertEqual(first["verdict"], "payable")
+        self.assertEqual(fresh["verdict"], "refused")
+        # the stale "payable" entry must be gone: the third call re-runs the check
+        self.assertNotIn("https://l.example/pay", tool._CACHE)
+        self.assertEqual(again["verdict"], "refused")
+        self.assertEqual(run.call_count, 3)
+
     def test_cache_can_be_disabled(self):
         with mock.patch("tool.subprocess.run", return_value=report()) as run:
             tool.run_check("https://h.example/pay", allowed_url="https://h.example/pay", use_cache=False)
