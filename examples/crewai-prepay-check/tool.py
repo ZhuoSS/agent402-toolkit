@@ -157,8 +157,12 @@ def run_check(url: str, allowed_url: str = "", use_cache: bool = True) -> dict:
         return _refused(url, reason)
 
     out = _finalize(url, report, proc.returncode)
-    if out.get("verdict") == "payable" or out.get("verdict") == "will-not-pay":
+    if out.get("verdict") in ("payable", "will-not-pay"):
         _cache_put(url, out)
+    else:
+        # A fresh check that ends in "refused" must invalidate any stale entry,
+        # otherwise a later default call could still return the old verdict.
+        _CACHE.pop(url, None)
     return out
 
 
