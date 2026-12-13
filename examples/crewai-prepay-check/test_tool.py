@@ -162,6 +162,20 @@ class TestCache(unittest.TestCase):
         self.assertEqual(again["verdict"], "refused")
         self.assertEqual(run.call_count, 3)
 
+    def test_forced_check_timeout_drops_cached_verdict(self):
+        payable = report()
+        import subprocess as _sp
+
+        with mock.patch("tool.subprocess.run", side_effect=[payable, _sp.TimeoutExpired("npx", 1), payable]) as run:
+            first = tool.run_check("https://m.example/pay", allowed_url="https://m.example/pay")
+            timed_out = tool.run_check("https://m.example/pay", allowed_url="https://m.example/pay", use_cache=False)
+            again = tool.run_check("https://m.example/pay", allowed_url="https://m.example/pay")
+        self.assertEqual(first["verdict"], "payable")
+        self.assertEqual(timed_out["verdict"], "refused")
+        # the stale entry was dropped before the forced check ran, so this re-runs
+        self.assertEqual(again["verdict"], "payable")
+        self.assertEqual(run.call_count, 3)
+
     def test_cache_can_be_disabled(self):
         with mock.patch("tool.subprocess.run", return_value=report()) as run:
             tool.run_check("https://h.example/pay", allowed_url="https://h.example/pay", use_cache=False)
