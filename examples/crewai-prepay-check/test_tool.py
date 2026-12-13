@@ -1,7 +1,7 @@
 """Regression tests for the hardened CrewAI pre-pay check (issue #25).
 
-No network, no npx: `subprocess.run` is mocked and the cache file is
-redirected to a temporary path.
+No network, no npx: `subprocess.run` is mocked and the cache is an
+in-process dict that each test clears.
 """
 
 import json
@@ -55,9 +55,11 @@ class FakeProc:
 
 
 def report(**kw):
+    fixes = kw.get("fixes", 0)
     base = {"fixes": 0, "findings": [], "signedOrPaid": False}
     base.update(kw)
-    return FakeProc(stdout=json.dumps(base))
+    # the pinned CLI exits 0 for zero fixes and 1 when findings need fixing
+    return FakeProc(stdout=json.dumps(base), returncode=0 if fixes == 0 else 1)
 
 
 class TestStrictValidation(unittest.TestCase):
@@ -91,6 +93,20 @@ class TestVerdicts(unittest.TestCase):
             out = tool.run_check("https://b.example/pay", allowed_url="https://b.example/pay")
         self.assertEqual(out["verdict"], "will-not-pay")
         self.assertEqual(out["exitHint"], 1)
+
+    def test_exit_code_mismatch_is_refused(self):
+        # nonzero exit but "fixes: 0" -> the two signals disagree, fail closed
+        bad = FakeProc(stdout=json.dumps({"fixes": 0, "findings": [], "signedOrPaid": False}), returncode=1)
+        with mock.patch("tool.subprocess.run", return_value=bad):
+            out = tool.run_check("https://j.example/pay", allowed_url="https://j.example/pay")
+        self.assertEqual(out["verdict"], "refused")
+        self.assertEqual(out["exitHint"], 2)
+
+        # exit 0 but findings need fixing -> also refuse
+        bad2 = FakeProc(stdout=json.dumps({"fixes": 3, "findings": [], "signedOrPaid": False}), returncode=0)
+        with mock.patch("tool.subprocess.run", return_value=bad2):
+            out = tool.run_check("https://k.example/pay", allowed_url="https://k.example/pay")
+        self.assertEqual(out["verdict"], "refused")
 
     def test_fail_closed_on_invalid_json(self):
         with mock.patch("tool.subprocess.run", return_value=FakeProc(stdout="not json")):
